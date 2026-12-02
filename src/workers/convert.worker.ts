@@ -10,7 +10,7 @@ import {
   destroyPdfDocument,
   extractEmbeddedImages,
   loadPdfDocument,
-  parsePdfToMarkdown,
+  parseDocumentToMarkdown,
   PdfParseError,
   renderCoverImage,
   renderPageForOcr,
@@ -20,6 +20,48 @@ import { createOcrEngine, type OcrEngine } from '../core/ocr';
 
 let cancelled = false;
 let cachedOcrEngine: OcrEngine | null = null;
+
+/**
+ * Parse a 1-based page range string like "5-240" or "1-10, 15, 20-25" into sorted unique page numbers.
+ * Returns all pages [1..totalPages] if empty or invalid.
+ */
+function parsePageRange(rangeStr: string | undefined, totalPages: number): number[] {
+  const trimmed = (rangeStr || '').trim();
+  if (!trimmed) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages = new Set<number>();
+  for (const part of trimmed.split(',')) {
+    const segment = part.trim();
+    if (!segment) continue;
+    const dashMatch = segment.match(/^(\d+)\s*-\s*(\d+)$/);
+    if (dashMatch) {
+      const start = Math.max(1, Math.min(totalPages, Number(dashMatch[1])));
+      const end = Math.max(1, Math.min(totalPages, Number(dashMatch[2])));
+      const lo = Math.min(start, end);
+      const hi = Math.max(start, end);
+      for (let p = lo; p <= hi; p++) pages.add(p);
+    } else if (/^\d+$/.test(segment)) {
+      const p = Number(segment);
+      if (p >= 1 && p <= totalPages) pages.add(p);
+    }
+  }
+  if (pages.size === 0) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  return Array.from(pages).sort((a, b) => a - b);
+}
+
+function isPdfBytes(bytes: Uint8Array, filename?: string): boolean {
+  if ((filename || '').toLowerCase().endsWith('.pdf')) return true;
+  return (
+    bytes.length >= 4 &&
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46
+  );
+}
 
 function ensureNotCancelled(): void {
   if (cancelled) {
@@ -70,9 +112,11 @@ const workerApi = {
     fileBytes: Uint8Array,
     metadata: BookMetadata,
     onProgress?: (p: ConvertProgress) => void,
+    filename?: string,
   ): Promise<ConversionResult> {
     cancelled = false;
     let pdfDoc: PDFDocumentProxy | null = null;
+    const isPdf = isPdfBytes(fileBytes, filename);
 
     const imageOptions: ImageOptimizeOptions = {
       maxWidth: metadata.maxImageWidth || 1200,
@@ -84,7 +128,9 @@ const workerApi = {
     try {
       await reportProgress(onProgress, {
         stage: 'parsing',
-        message: 'Menganalisis dan mengekstrak teks PDF secara lokal...',
+        message: isPdf
+          ? 'Extracting PDF text locally...'
+          : 'Converting document to Markdown locally...',
         percent: 5,
       });
 
@@ -92,22 +138,24 @@ const workerApi = {
       let usedOcr = false;
 
       try {
-        markdown = await parsePdfToMarkdown(fileBytes);
+        markdown = await parseDocumentToMarkdown(fileBytes, filename);
         ensureNotCancelled();
       } catch (err) {
-        if (err instanceof PdfParseError && err.code === 'NeedsOcr') {
+        if (isPdf && err instanceof PdfParseError && err.code === 'NeedsOcr') {
           usedOcr = true;
           ensureNotCancelled();
 
           pdfDoc = await loadPdfDocument(fileBytes);
           const totalPages = pdfDoc.numPages;
+          const targetPages = parsePageRange(metadata.pageRange, totalPages);
+          const ocrScale = metadata.ocrQuality === 'accurate' ? 2.5 : 1.5;
 
           await reportProgress(onProgress, {
             stage: 'ocr',
-            message: `PDF hasil scan terdeteksi (${totalPages} halaman). Menyiapkan OCR lokal (${metadata.ocrLanguage || 'eng'})...`,
+            message: `Scanned PDF detected (${targetPages.length}/${totalPages} pages). Initializing local OCR (${metadata.ocrLanguage || 'eng'})...`,
             percent: 10,
             currentPage: 0,
-            totalPages,
+            totalPages: targetPages.length,
           });
 
           const ocrEngine = getOcrEngine();
@@ -116,18 +164,19 @@ const workerApi = {
 
           const pageMarkdowns: string[] = [];
 
-          for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+          for (let idx = 0; idx < targetPages.length; idx++) {
+            const pageNum = targetPages[idx];
             ensureNotCancelled();
 
             await reportProgress(onProgress, {
               stage: 'ocr',
-              message: `Menjalankan OCR lokal pada halaman ${pageNum} dari ${totalPages}...`,
-              percent: Math.round(12 + ((pageNum - 1) / totalPages) * 58),
-              currentPage: pageNum,
-              totalPages,
+              message: `Running local OCR (${metadata.ocrQuality || 'fast'}) on page ${pageNum}...`,
+              percent: Math.round(12 + (idx / Math.max(1, targetPages.length)) * 58),
+              currentPage: idx + 1,
+              totalPages: targetPages.length,
             });
 
-            const pageBlob = await renderPageForOcr(pdfDoc, pageNum, 2.0);
+            const pageBlob = await renderPageForOcr(pdfDoc, pageNum, ocrScale);
             ensureNotCancelled();
 
             const pageText = await ocrEngine.recognizePage(
@@ -135,18 +184,18 @@ const workerApi = {
               pageNum,
               totalPages,
               (ocrProg) => {
-                const pageBase = 12 + ((pageNum - 1) / totalPages) * 58;
-                const pageSpan = 58 / totalPages;
+                const pageBase = 12 + (idx / Math.max(1, targetPages.length)) * 58;
+                const pageSpan = 58 / Math.max(1, targetPages.length);
                 const percent = Math.min(
                   70,
                   Math.round(pageBase + ocrProg.progress * pageSpan),
                 );
                 void reportProgress(onProgress, {
                   stage: 'ocr',
-                  message: `OCR halaman ${pageNum}/${totalPages} (${Math.round(ocrProg.progress * 100)}%)...`,
+                  message: `OCR page ${pageNum} (${Math.round(ocrProg.progress * 100)}%)...`,
                   percent,
-                  currentPage: pageNum,
-                  totalPages,
+                  currentPage: idx + 1,
+                  totalPages: targetPages.length,
                 });
               },
             );
@@ -163,7 +212,7 @@ const workerApi = {
               ? err.userMessage
               : err instanceof Error
                 ? err.message
-                : 'Gagal memproses file PDF.';
+                : 'Failed to process document.';
           await reportProgress(onProgress, {
             stage: 'error',
             message,
@@ -175,15 +224,32 @@ const workerApi = {
 
       ensureNotCancelled();
 
+      if (!isPdf) {
+        await reportProgress(onProgress, {
+          stage: 'building-epub',
+          message: 'Document extracted, building EPUB 3...',
+          percent: 95,
+        });
+        return {
+          markdown,
+          chapters: [],
+          images: [],
+          cover: undefined,
+          usedOcr: false,
+          pageCount: 1,
+        };
+      }
+
       if (!pdfDoc) {
         pdfDoc = await loadPdfDocument(fileBytes);
       }
 
       const pageCount = pdfDoc.numPages;
+      const allowedPages = new Set(parsePageRange(metadata.pageRange, pageCount));
 
       await reportProgress(onProgress, {
         stage: 'extracting-images',
-        message: 'Merender cover halaman pertama & mengoptimasi gambar untuk E-Ink...',
+        message: 'Rendering page 1 cover & optimizing images for E-Ink...',
         percent: 72,
         currentPage: 1,
         totalPages: pageCount,
@@ -193,16 +259,14 @@ const workerApi = {
       try {
         cover = await renderCoverImage(pdfDoc, imageOptions);
       } catch {
-        // Cover rendering is best-effort; continue if page 1 fails to render
         cover = undefined;
       }
 
       ensureNotCancelled();
 
-      // For text PDFs, extract embedded images. For scanned PDFs, every page is an image already OCR'd.
       let images: ExtractedImage[] = [];
       if (!usedOcr) {
-        images = await extractEmbeddedImages(
+        const extracted = await extractEmbeddedImages(
           pdfDoc,
           imageOptions,
           (currentPage, totalPages) => {
@@ -212,13 +276,16 @@ const workerApi = {
             );
             void reportProgress(onProgress, {
               stage: 'extracting-images',
-              message: `Mengekstrak gambar halaman ${currentPage} dari ${totalPages}...`,
+              message: `Extracting images · page ${currentPage}/${totalPages}...`,
               percent,
               currentPage,
               totalPages,
             });
           },
           () => cancelled,
+        );
+        images = extracted.filter(
+          (img) => img.pageNumber === undefined || allowedPages.has(img.pageNumber),
         );
       }
 

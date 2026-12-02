@@ -10,6 +10,8 @@ export interface SplitChaptersOptions {
   images?: ExtractedImage[];
   /** Optional total page count of the source PDF to help map pageNumber -> chapter. */
   totalPages?: number;
+  /** Auto-remove repetitive running headers, footers, and standalone page numbers. */
+  stripHeadersFooters?: boolean;
 }
 
 const md = new MarkdownIt({
@@ -242,6 +244,40 @@ function injectImagesIntoChapters(
 }
 
 /**
+ * Remove repetitive running headers/footers (short non-heading lines repeated >= 3 times)
+ * and standalone page numbers (e.g., "12", "- 12 -", "Page 12", "Halaman 12").
+ */
+export function cleanRunningHeadersFooters(markdown: string): string {
+  const lines = markdown.split('\n');
+  const freq = new Map<string, number>();
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#') || trimmed.length > 80) continue;
+    const normalized = trimmed.replace(/\d+/g, '#').toLowerCase();
+    freq.set(normalized, (freq.get(normalized) ?? 0) + 1);
+  }
+
+  const standalonePageNumRe =
+    /^(?:[-—–•|]\s*)?(?:(?:page|pg\.?|p\.?|halaman|hal\.?)\s*)?\d{1,5}(?:\s*(?:of|\/)\s*\d{1,5})?(?:\s*[-—–•|])?$/i;
+
+  const filtered = lines.filter((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return true;
+    if (standalonePageNumRe.test(trimmed)) return false;
+    if (!trimmed.startsWith('#') && trimmed.length <= 80) {
+      const normalized = trimmed.replace(/\d+/g, '#').toLowerCase();
+      if ((freq.get(normalized) ?? 0) >= 3) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  return filtered.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
  * Split a Markdown document into EPUB Chapter[] objects based on H1/H2 headings,
  * with a fallback to a single chapter if no headings exist or splitting is disabled.
  */
@@ -254,9 +290,13 @@ export function splitMarkdownIntoChapters(
     fallbackTitle = 'Chapter 1',
     images = [],
     totalPages,
+    stripHeadersFooters = false,
   } = options;
 
-  const cleaned = stripInvalidXmlChars(markdown).replace(/\r\n/g, '\n').trim();
+  let cleaned = stripInvalidXmlChars(markdown).replace(/\r\n/g, '\n').trim();
+  if (stripHeadersFooters) {
+    cleaned = cleanRunningHeadersFooters(cleaned);
+  }
 
   if (!cleaned) {
     const emptyChapter: Chapter = {

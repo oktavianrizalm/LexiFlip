@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   ArrowRight,
   List,
+  Search,
 } from 'lucide-react';
 import type { Chapter, ExtractedImage } from '../types';
 
@@ -68,10 +69,65 @@ export const ReaderPreview: React.FC<ReaderPreviewProps> = ({
   onDownload,
 }) => {
   const chapters = book.chapters;
-  const [activeIndex, setActiveIndex] = useState(0);
+  const storageKey = `lexiflip:lastChapter:${book.title || 'untitled'}`;
+  const [activeIndex, setActiveIndex] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem(storageKey));
+      if (Number.isInteger(saved) && saved >= 0 && saved < chapters.length) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 0;
+  });
   const [theme, setTheme] = useState<ReaderTheme>('eink');
   const [fontSize, setFontSize] = useState(17);
   const [showMobileToc, setShowMobileToc] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Persist last read chapter in localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(storageKey, String(activeIndex));
+    } catch {
+      // ignore storage errors
+    }
+  }, [storageKey, activeIndex]);
+
+  // Keyboard shortcuts: Left/Right arrows for chapter navigation, Escape to close
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
+      if (e.key === 'ArrowLeft') {
+        setActiveIndex((i) => Math.max(0, i - 1));
+      } else if (e.key === 'ArrowRight') {
+        setActiveIndex((i) => Math.min(chapters.length - 1, i + 1));
+      } else if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [chapters.length, onClose]);
+
+  const filteredChapters = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) {
+      return chapters.map((ch, idx) => ({ ch, idx }));
+    }
+    return chapters
+      .map((ch, idx) => ({ ch, idx }))
+      .filter(
+        ({ ch }) =>
+          ch.title.toLowerCase().includes(q) ||
+          ch.markdown.toLowerCase().includes(q) ||
+          ch.xhtml.toLowerCase().includes(q)
+      );
+  }, [chapters, searchQuery]);
 
   // Create object URLs inside useEffect (React 19 StrictMode-safe) so cleanup
   // never revokes URLs still cached in useMemo.
@@ -233,8 +289,20 @@ export const ReaderPreview: React.FC<ReaderPreviewProps> = ({
             <span>Table of Contents</span>
             <span className="font-mono font-normal">{chapters.length}</span>
           </div>
+          <div className="border-b border-[#F0EFEA] p-2.5">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9A9A92]" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search chapters..."
+                className="w-full rounded-lg border border-[#E5E5E0] bg-[#FAF9F6] py-1.5 pl-8 pr-2.5 text-xs text-[#1A1A1A] focus:border-[#1E3A2F] focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
           <nav className="space-y-0.5 p-2.5">
-            {chapters.map((ch, idx) => (
+            {filteredChapters.map(({ ch, idx }) => (
               <button
                 key={ch.id}
                 type="button"
@@ -251,6 +319,11 @@ export const ReaderPreview: React.FC<ReaderPreviewProps> = ({
                 <span className="line-clamp-2">{ch.title || `Chapter ${idx + 1}`}</span>
               </button>
             ))}
+            {filteredChapters.length === 0 && (
+              <p className="px-3 py-4 text-center text-xs text-[#666660]">
+                No matching chapters.
+              </p>
+            )}
           </nav>
         </aside>
 

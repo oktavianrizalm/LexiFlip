@@ -1,10 +1,18 @@
-import React, { useRef } from 'react';
-import { Image as ImageIcon, Sparkles } from 'lucide-react';
-import type { BatchItem, BookMetadata } from '../types';
+import React, { useRef, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Image as ImageIcon,
+  ListTree,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import type { BatchItem, BookMetadata, Chapter } from '../types';
 
 interface MetadataFormProps {
   item: BatchItem;
   onChange: (patch: Partial<BookMetadata>) => void;
+  onChaptersChange?: (chapters: Chapter[]) => void;
   onRebuildEpub?: () => void;
   isRebuilding?: boolean;
 }
@@ -36,10 +44,12 @@ const IMAGE_WIDTHS = [
 export const MetadataForm: React.FC<MetadataFormProps> = ({
   item,
   onChange,
+  onChaptersChange,
   onRebuildEpub,
   isRebuilding = false,
 }) => {
   const coverInputRef = useRef<HTMLInputElement>(null);
+  const [showChapterEditor, setShowChapterEditor] = useState(false);
   const { metadata } = item;
   const isBusy =
     item.progress.stage === 'parsing' ||
@@ -231,6 +241,52 @@ export const MetadataForm: React.FC<MetadataFormProps> = ({
           </button>
         </div>
 
+        {/* Strip running headers & page numbers */}
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs font-medium text-[#1A1A1A]">
+            Strip Headers &amp; Page Numbers
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={metadata.stripHeadersFooters}
+            disabled={isBusy}
+            onClick={() => onChange({ stripHeadersFooters: !metadata.stripHeadersFooters })}
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+              metadata.stripHeadersFooters ? 'bg-[#1E3A2F]' : 'bg-[#D6D5CE]'
+            }`}
+          >
+            <span
+              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                metadata.stripHeadersFooters ? 'translate-x-4.5' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* Kobo KEPUB toggle */}
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs font-medium text-[#1A1A1A]">
+            Kobo KEPUB (.kepub.epub)
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={metadata.kepubFormat}
+            disabled={isBusy}
+            onClick={() => onChange({ kepubFormat: !metadata.kepubFormat })}
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+              metadata.kepubFormat ? 'bg-[#1E3A2F]' : 'bg-[#D6D5CE]'
+            }`}
+          >
+            <span
+              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                metadata.kepubFormat ? 'translate-x-4.5' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
         <div>
           <label className="block text-xs font-medium text-[#666660] mb-1.5">
             Max Image Width
@@ -249,24 +305,117 @@ export const MetadataForm: React.FC<MetadataFormProps> = ({
           </select>
         </div>
 
+        <div className="grid grid-cols-2 gap-2.5">
+          <div>
+            <label className="block text-xs font-medium text-[#666660] mb-1.5">
+              Local OCR Language
+            </label>
+            <select
+              disabled={isBusy}
+              value={metadata.ocrLanguage}
+              onChange={(e) => onChange({ ocrLanguage: e.target.value })}
+              className="w-full rounded-lg border border-[#E5E5E0] bg-white px-2.5 py-2 text-xs text-[#1A1A1A] focus:border-[#1E3A2F] focus:outline-none disabled:bg-[#FAF9F6]"
+            >
+              {OCR_LANGUAGES.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#666660] mb-1.5">
+              OCR Quality
+            </label>
+            <select
+              disabled={isBusy}
+              value={metadata.ocrQuality}
+              onChange={(e) =>
+                onChange({ ocrQuality: e.target.value as 'fast' | 'accurate' })
+              }
+              className="w-full rounded-lg border border-[#E5E5E0] bg-white px-2.5 py-2 text-xs text-[#1A1A1A] focus:border-[#1E3A2F] focus:outline-none disabled:bg-[#FAF9F6]"
+            >
+              <option value="fast">Fast (1.5x)</option>
+              <option value="accurate">High Accuracy (2.5x)</option>
+            </select>
+          </div>
+        </div>
+
         <div>
           <label className="block text-xs font-medium text-[#666660] mb-1.5">
-            Local OCR Language
+            PDF Page Range <span className="font-normal opacity-75">(optional)</span>
           </label>
-          <select
+          <input
+            type="text"
             disabled={isBusy}
-            value={metadata.ocrLanguage}
-            onChange={(e) => onChange({ ocrLanguage: e.target.value })}
-            className="w-full rounded-lg border border-[#E5E5E0] bg-white px-3 py-2 text-sm text-[#1A1A1A] focus:border-[#1E3A2F] focus:outline-none disabled:bg-[#FAF9F6]"
-          >
-            {OCR_LANGUAGES.map((lang) => (
-              <option key={lang.code} value={lang.code}>
-                {lang.label}
-              </option>
-            ))}
-          </select>
+            value={metadata.pageRange}
+            onChange={(e) => onChange({ pageRange: e.target.value })}
+            placeholder="All pages (e.g. 5-240 or 1-10, 15)"
+            className="w-full rounded-lg border border-[#E5E5E0] bg-white px-3 py-2 text-xs text-[#1A1A1A] focus:border-[#1E3A2F] focus:outline-none disabled:bg-[#FAF9F6]"
+          />
         </div>
       </div>
+
+      {/* Collapsible Chapter / TOC Editor */}
+      {item.result && item.result.chapters.length > 0 && onChaptersChange && (
+        <div className="border-t border-[#F0EFEA] pt-3">
+          <button
+            type="button"
+            onClick={() => setShowChapterEditor((v) => !v)}
+            className="flex w-full items-center justify-between text-xs font-semibold text-[#1A1A1A] hover:text-[#1E3A2F] cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <ListTree className="h-3.5 w-3.5 text-[#666660]" />
+              Edit Chapters / TOC ({item.result.chapters.length})
+            </span>
+            {showChapterEditor ? (
+              <ChevronUp className="h-4 w-4 text-[#666660]" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-[#666660]" />
+            )}
+          </button>
+
+          {showChapterEditor && (
+            <div className="mt-3 max-h-52 overflow-y-auto space-y-1.5 pr-1">
+              {item.result.chapters.map((ch, idx) => (
+                <div
+                  key={ch.id}
+                  className="flex items-center gap-1.5 rounded-lg border border-[#ECEBE6] bg-[#FAF9F6] px-2 py-1"
+                >
+                  <span className="text-[10px] font-mono text-[#666660] w-5 shrink-0">
+                    {idx + 1}.
+                  </span>
+                  <input
+                    type="text"
+                    value={ch.title}
+                    onChange={(e) => {
+                      const next = item.result!.chapters.map((c, i) =>
+                        i === idx ? { ...c, title: e.target.value } : c
+                      );
+                      onChaptersChange(next);
+                    }}
+                    className="min-w-0 flex-1 bg-transparent text-xs text-[#1A1A1A] focus:outline-none"
+                  />
+                  {item.result!.chapters.length > 1 && (
+                    <button
+                      type="button"
+                      title="Delete chapter"
+                      onClick={() => {
+                        const next = item.result!.chapters.filter((_, i) => i !== idx);
+                        onChaptersChange(next);
+                      }}
+                      className="p-1 text-[#9A9A92] hover:text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Apply & Rebuild EPUB button */}
       {onRebuildEpub && (

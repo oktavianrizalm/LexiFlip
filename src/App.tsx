@@ -4,12 +4,14 @@ import {
   BookOpen,
   CheckCircle2,
   FolderDown,
+  Layers,
   Play,
   ShieldCheck,
 } from 'lucide-react';
 import type {
   BatchItem,
   BookMetadata,
+  Chapter,
   ConvertProgress,
   ExtractedImage,
 } from './types';
@@ -22,19 +24,28 @@ import { MetadataForm } from './components/MetadataForm';
 import { ReaderPreview } from './components/ReaderPreview';
 import { EpubReaderPanel } from './components/EpubReaderPanel';
 
-function stripPdfExtension(filename: string): string {
-  return filename.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim() || 'Untitled Book';
+function stripFileExtension(filename: string): string {
+  return (
+    filename
+      .replace(/\.(pdf|docx|doc|rtf|odt|pptx|ppt|md|markdown|txt)$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .trim() || 'Untitled Book'
+  );
 }
 
 function createDefaultMetadata(file: File): BookMetadata {
   return {
-    title: stripPdfExtension(file.name),
+    title: stripFileExtension(file.name),
     author: '',
     language: 'en',
     grayscaleImages: true,
     maxImageWidth: 1200,
     ocrLanguage: 'eng+ind',
     splitByHeadings: true,
+    stripHeadersFooters: true,
+    kepubFormat: false,
+    pageRange: '',
+    ocrQuality: 'fast',
   };
 }
 
@@ -178,7 +189,7 @@ export function App() {
           }));
         });
 
-        const rawResult = await api.convertPdf(fileBytes, metadata, onProgress);
+        const rawResult = await api.convertPdf(fileBytes, metadata, onProgress, file.name);
 
         if (cancelledIdsRef.current.has(id)) {
           return;
@@ -207,6 +218,7 @@ export function App() {
           fallbackTitle: nextMetadata.title,
           images: rawResult.images,
           totalPages: rawResult.pageCount,
+          stripHeadersFooters: nextMetadata.stripHeadersFooters,
         });
 
         const finalResult = {
@@ -312,17 +324,31 @@ export function App() {
     [selectedId, previewId]
   );
 
+  const handleChaptersChange = useCallback(
+    (id: string, chapters: Chapter[]) => {
+      updateItem(id, (curr) => ({
+        ...curr,
+        result: curr.result ? { ...curr.result, chapters } : curr.result,
+      }));
+    },
+    [updateItem]
+  );
+
   const handleRebuildEpub = useCallback(
     async (item: BatchItem) => {
       if (!item.result) return;
       setIsRebuilding(true);
       try {
-        const chapters = splitMarkdownIntoChapters(item.result.markdown, {
-          splitByHeadings: item.metadata.splitByHeadings,
-          fallbackTitle: item.metadata.title,
-          images: item.result.images,
-          totalPages: item.result.pageCount,
-        });
+        const chapters =
+          item.result.chapters.length > 0
+            ? item.result.chapters
+            : splitMarkdownIntoChapters(item.result.markdown, {
+                splitByHeadings: item.metadata.splitByHeadings,
+                fallbackTitle: item.metadata.title,
+                images: item.result.images,
+                totalPages: item.result.pageCount,
+                stripHeadersFooters: item.metadata.stripHeadersFooters,
+              });
         const cover = await resolveCoverImage(item.metadata, item.result.cover);
         const epubBlob = await buildEpub({
           metadata: item.metadata,
@@ -346,7 +372,10 @@ export function App() {
     (id: string) => {
       const target = items.find((i) => i.id === id);
       if (!target?.epubBlob) return;
-      const filename = generateEpubFilename(target.metadata.title || target.file.name);
+      const filename = generateEpubFilename(
+        target.metadata.title || target.file.name,
+        target.metadata.kepubFormat
+      );
       triggerBlobDownload(target.epubBlob, filename);
     },
     [items]
@@ -357,11 +386,51 @@ export function App() {
     completed.forEach((item, index) => {
       window.setTimeout(() => {
         if (item.epubBlob) {
-          const filename = generateEpubFilename(item.metadata.title || item.file.name);
+          const filename = generateEpubFilename(
+            item.metadata.title || item.file.name,
+            item.metadata.kepubFormat
+          );
           triggerBlobDownload(item.epubBlob, filename);
         }
       }, index * 250);
     });
+  }, [items]);
+
+  const handleMergeAll = useCallback(async () => {
+    const completed = items.filter((i) => i.progress.stage === 'done' && i.result);
+    if (completed.length < 2) return;
+
+    const mergedChapters: Chapter[] = [];
+    const mergedImages: ExtractedImage[] = [];
+    let chCounter = 1;
+
+    for (const item of completed) {
+      if (!item.result) continue;
+      for (const ch of item.result.chapters) {
+        mergedChapters.push({
+          ...ch,
+          id: `ch-${String(chCounter++).padStart(2, '0')}`,
+        });
+      }
+      for (const img of item.result.images) {
+        mergedImages.push(img);
+      }
+    }
+
+    const first = completed[0];
+    const mergedMeta: BookMetadata = {
+      ...first.metadata,
+      title: `${first.metadata.title || 'Merged Collection'} (Merged)`,
+    };
+    const cover = await resolveCoverImage(first.metadata, first.result?.cover);
+    const mergedBlob = await buildEpub({
+      metadata: mergedMeta,
+      chapters: mergedChapters,
+      images: mergedImages,
+      cover,
+    });
+    const filename = generateEpubFilename(mergedMeta.title, mergedMeta.kepubFormat);
+    triggerBlobDownload(mergedBlob, filename);
   }, [items]);
 
   const selectedItem = items.find((i) => i.id === selectedId) ?? items[0] ?? null;
@@ -489,6 +558,17 @@ export function App() {
                     </button>
                   )}
 
+                  {completedCount >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleMergeAll()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E5E0] bg-white px-3.5 py-2 text-xs font-medium text-[#1A1A1A] hover:bg-[#F5F4F0] transition-colors cursor-pointer"
+                    >
+                      <Layers className="h-3.5 w-3.5" />
+                      Merge into 1 EPUB
+                    </button>
+                  )}
+
                   {completedCount > 0 && (
                     <button
                       type="button"
@@ -509,6 +589,9 @@ export function App() {
                 <MetadataForm
                   item={selectedItem}
                   onChange={(patch) => handleMetadataChange(selectedItem.id, patch)}
+                  onChaptersChange={(chapters) =>
+                    handleChaptersChange(selectedItem.id, chapters)
+                  }
                   onRebuildEpub={() => void handleRebuildEpub(selectedItem)}
                   isRebuilding={isRebuilding}
                 />

@@ -307,15 +307,33 @@ async function resolveCoverImage(
 }
 
 /**
- * Generate a safe `.epub` download filename from a book title.
+ * Generate a safe `.epub` (or `.kepub.epub` for Kobo) download filename from a book title.
  */
-export function generateEpubFilename(title: string): string {
+export function generateEpubFilename(title: string, kepub = false): string {
   const base = (title || 'ebook')
     .trim()
     .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
     .replace(/\s+/g, '_')
     .slice(0, 100);
-  return `${base || 'ebook'}.epub`;
+  return `${base || 'ebook'}${kepub ? '.kepub.epub' : '.epub'}`;
+}
+
+/**
+ * Wrap block-level text in Kobo `koboSpan` elements for KEPUB reading statistics
+ * and enhanced Kobo e-reader pagination.
+ */
+function applyKoboSpans(bodyXhtml: string): string {
+  let paraIdx = 1;
+  return bodyXhtml.replace(
+    /<(p|li|blockquote)(\s[^>]*)?>([\s\S]*?)<\/\1>/gi,
+    (match, tag: string, attrs: string | undefined, inner: string) => {
+      if (!inner.trim() || inner.includes('koboSpan')) {
+        return match;
+      }
+      const id = `kobo.${paraIdx++}.1`;
+      return `<${tag}${attrs ?? ''}><span class="koboSpan" id="${id}">${inner}</span></${tag}>`;
+    }
+  );
 }
 
 /**
@@ -386,7 +404,8 @@ export async function buildEpub(options: BuildEpubOptions): Promise<Blob> {
   // 8. Chapters (ensure each is a complete valid EPUB 3 XHTML document)
   for (const ch of chapters) {
     const isFullDoc = ch.xhtml.trimStart().startsWith('<?xml');
-    const doc = isFullDoc ? ch.xhtml : wrapChapterXhtml(ch.title, ch.xhtml, language);
+    const body = metadata.kepubFormat && !isFullDoc ? applyKoboSpans(ch.xhtml) : ch.xhtml;
+    const doc = isFullDoc ? ch.xhtml : wrapChapterXhtml(ch.title, body, language);
     zip.file(`OEBPS/chapters/${ch.id}.xhtml`, doc);
   }
 

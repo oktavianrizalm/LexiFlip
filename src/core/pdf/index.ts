@@ -134,6 +134,28 @@ export async function parsePdfToMarkdown(bytes: Uint8Array): Promise<string> {
   }
 }
 
+/**
+ * Parse any supported document (PDF, DOCX, DOC, RTF, ODT, PPTX, PPT, MD, TXT)
+ * into Markdown locally via @firecrawl/anydoc-wasm or UTF-8 decoding.
+ */
+export async function parseDocumentToMarkdown(
+  bytes: Uint8Array,
+  filename?: string,
+): Promise<string> {
+  const lower = (filename || '').toLowerCase();
+  if (lower.endsWith('.md') || lower.endsWith('.markdown') || lower.endsWith('.txt')) {
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+
+  await initAnydoc();
+  try {
+    // Let anydoc-wasm auto-detect format from magic bytes (works for PDF, DOCX, DOC, RTF, ODT, PPTX, etc.)
+    return toMarkdownBytes(bytes);
+  } catch (err) {
+    throw mapAnydocError(err);
+  }
+}
+
 export interface ImageOptimizeOptions {
   /** Maximum width in pixels (e.g., 1000 or 1200). */
   maxWidth: number;

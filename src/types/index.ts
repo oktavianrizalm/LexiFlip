@@ -21,6 +21,14 @@ export interface BookMetadata {
   ocrLanguage: string;
   /** Split the document into multiple EPUB chapters based on Markdown headings. */
   splitByHeadings: boolean;
+  /** Auto-remove repetitive running headers, footers, and standalone page numbers. */
+  stripHeadersFooters: boolean;
+  /** Export as Kobo KEPUB (.kepub.epub) with koboSpan markup for Kobo e-readers. */
+  kepubFormat: boolean;
+  /** Optional PDF page range (e.g. "5-240" or "1-10, 15"). Empty string means all pages. */
+  pageRange: string;
+  /** Local OCR quality mode ('fast' = 1.5x render, 'accurate' = 2.5x high-DPI render). */
+  ocrQuality: 'fast' | 'accurate';
 }
 
 export interface ExtractedImage {

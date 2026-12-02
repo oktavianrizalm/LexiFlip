@@ -7,6 +7,27 @@ interface DropzoneProps {
   disabled?: boolean;
 }
 
+const SUPPORTED_EXTENSIONS = [
+  '.pdf',
+  '.docx',
+  '.doc',
+  '.rtf',
+  '.odt',
+  '.pptx',
+  '.ppt',
+  '.md',
+  '.markdown',
+  '.txt',
+];
+
+function isSupportedFile(file: File): boolean {
+  const lower = file.name.toLowerCase();
+  return (
+    file.type === 'application/pdf' ||
+    SUPPORTED_EXTENSIONS.some((ext) => lower.endsWith(ext))
+  );
+}
+
 export const Dropzone: React.FC<DropzoneProps> = ({
   onFilesSelected,
   compact = false,
@@ -18,11 +39,9 @@ export const Dropzone: React.FC<DropzoneProps> = ({
   const handleFiles = useCallback(
     (fileList: FileList | null) => {
       if (!fileList || disabled) return;
-      const pdfs = Array.from(fileList).filter(
-        (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
-      );
-      if (pdfs.length > 0) {
-        onFilesSelected(pdfs);
+      const supported = Array.from(fileList).filter(isSupportedFile);
+      if (supported.length > 0) {
+        onFilesSelected(supported);
       }
     },
     [disabled, onFilesSelected]
@@ -72,7 +91,7 @@ export const Dropzone: React.FC<DropzoneProps> = ({
       <input
         ref={inputRef}
         type="file"
-        accept=".pdf,application/pdf"
+        accept=".pdf,.docx,.doc,.rtf,.odt,.pptx,.ppt,.md,.markdown,.txt,application/pdf"
         multiple
         className="hidden"
         onChange={(e) => {
@@ -86,10 +105,10 @@ export const Dropzone: React.FC<DropzoneProps> = ({
       </div>
 
       <p className="text-sm font-semibold text-[#1A1A1A]">
-        Drop PDF files here or browse
+        Drop documents here or browse
       </p>
       <p className="mt-1 max-w-md text-xs text-[#666660]">
-        Supports text PDFs &amp; scanned PDFs (local OCR). Files never leave your device.
+        Supports PDF (text &amp; scanned OCR), DOCX, RTF, ODT, PPTX, and Markdown. Files never leave your device.
       </p>
     </div>
   );

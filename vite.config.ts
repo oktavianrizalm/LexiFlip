@@ -20,7 +20,7 @@ export default defineConfig({
         start_url: '/',
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm}'],
+        globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,wasm}'],
         maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
       },
     }),
